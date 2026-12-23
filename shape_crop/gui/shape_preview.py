@@ -49,9 +49,9 @@ class ShapePreview(QWidget):
                 painter.drawLine(int(x - 3), int(y), int(x + 3), int(y))
         horizontal(left, right, cy)
         vertical(cx, top, bottom)
-        corner_y = cy + (shape.side_span + shape.corner_diameter) * scale / 2
+        corner_y = cy + (shape.side_span - shape.corner_diameter) * scale / 2
         horizontal(cx - shape.horizontal_span * scale / 2, cx + shape.horizontal_span * scale / 2, corner_y)
-        corner_x = cx + (shape.horizontal_span + shape.corner_diameter) * scale / 2
+        corner_x = cx + (shape.horizontal_span - shape.corner_diameter) * scale / 2
         vertical(corner_x, cy - shape.side_span * scale / 2, cy + shape.side_span * scale / 2)
         painter.drawText(int(cx + 3), int(top + 13), 'A')
         painter.drawText(int(cx + 7), int(cy - 4), 'B')

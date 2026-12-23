@@ -15,10 +15,12 @@ class BellyOutline:
         values = (self.width, self.height, self.side_span, self.horizontal_span, self.corner_diameter)
         if not all(math.isfinite(v) and v > 0 for v in values):
             raise ValueError('马肚形各尺寸必须为大于零的有限数值')
-        if self.horizontal_span + self.corner_diameter > self.width:
-            raise ValueError('D 加圆角直径不能超过 B')
-        if self.side_span + self.corner_diameter > self.height:
-            raise ValueError('C 加圆角直径不能超过 A')
+        if self.horizontal_span > self.width:
+            raise ValueError('D 不能超过 B')
+        if self.side_span > self.height:
+            raise ValueError('C 不能超过 A')
+        if min(self.side_span, self.horizontal_span) < self.corner_diameter:
+            raise ValueError('C、D 不能小于圆角直径')
 
     def reference_approximation(self):
         """Bias spans toward the approved reference; A, B and diameter stay fixed.
@@ -27,20 +29,21 @@ class BellyOutline:
         spans are the actual values and must be shown before export.
         """
         shift = self.corner_diameter * .2
-        side_span = max(self.side_span - shift, self.side_span * .5)
-        horizontal_span = min(self.horizontal_span + shift, self.width - self.corner_diameter)
+        side_span = max(self.side_span - shift, self.corner_diameter, self.side_span * .5)
+        horizontal_span = min(self.horizontal_span + shift, self.width)
         return BellyOutline(self.width, self.height, side_span, horizontal_span, self.corner_diameter)
 
     def points(self, steps=48):
         """Return a clockwise closed outline in centimetres, centred at zero.
 
-        C and D join the side curves to quarter-circle corners. Smoothstep
+        C and D measure the full chords through the corner joins. Smoothstep
         interpolation keeps the corner joins and symmetry axes tangent.
         """
         if steps < 2:
             raise ValueError('轮廓采样数量过小')
         r = self.corner_diameter / 2
-        hx, hy = self.horizontal_span / 2, self.side_span / 2
+        hx = (self.horizontal_span - self.corner_diameter) / 2
+        hy = (self.side_span - self.corner_diameter) / 2
         dx = self.width / 2 - hx - r
         dy = self.height / 2 - hy - r
         def smooth(t):

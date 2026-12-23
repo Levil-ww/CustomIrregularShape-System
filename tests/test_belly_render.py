@@ -37,12 +37,12 @@ def test_belly_workflow_and_png_export(tmp_path):
         py = round((y / design.height_cm + .5) * result.height - .5)
         return pixels[py, px, 3]
     # The C endpoints are at y = ±C/2; D endpoints are at x = ±D/2.
-    side_x = (design.belly_d_cm + design.belly_corner_cm) / 2
-    side_y = -design.belly_c_cm / 2
+    side_x = design.belly_d_cm / 2
+    side_y = -(design.belly_c_cm - design.belly_corner_cm) / 2
     assert alpha_at(side_x - .8, side_y) > 240
     assert alpha_at(side_x + .8, side_y) < 15
-    top_x = design.belly_d_cm / 2
-    top_y = -(design.belly_c_cm + design.belly_corner_cm) / 2
+    top_x = (design.belly_d_cm - design.belly_corner_cm) / 2
+    top_y = -design.belly_c_cm / 2
     assert alpha_at(top_x, top_y + .35) > 220
     assert alpha_at(top_x, top_y - .35) < 35
     with Image.open(path) as saved:
@@ -56,8 +56,8 @@ def test_belly_rejects_invalid_dimensions_and_inner_circle(tmp_path):
                   shape_mode='belly', belly_c_cm=63, belly_d_cm=120, belly_corner_cm=15)
     with pytest.raises(ValueError, match='内圆'):
         resolve_request(ProductRequest(**common, inner_diameter_cm=10))
-    with pytest.raises(ValueError, match='C 加圆角直径'):
-        resolve_request(ProductRequest(**{**common, 'belly_c_cm': 66}))
+    with pytest.raises(ValueError, match='C 不能超过 A'):
+        resolve_request(ProductRequest(**{**common, 'belly_c_cm': 81}))
     with pytest.raises(ValueError, match='必须按输入的 C、D'):
         resolve_request(ProductRequest(**common, belly_reference_approximation=True))
 
