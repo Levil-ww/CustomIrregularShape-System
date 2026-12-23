@@ -12,7 +12,7 @@ from shape_crop.services.texture_period import extract_period
 from shape_crop.services.inset_panel import _partial_fade_edges
 from shape_crop.services.filename_parser import parse_filename
 from shape_crop.services.contoured_frame import (adapt_contoured_frame, adapt_texture_inset, adapt_enamel_inset,
-                                                adapt_outlined_texture_inset)
+                                                adapt_outlined_texture_inset, adapt_oat_panel)
 
 
 @dataclass(frozen=True)
@@ -161,6 +161,8 @@ def _prepare(material, preview):
             layout = _align_huaman_frame(layout)
         elif pattern == '岁月珐琅':
             layout = adapt_enamel_inset(layout)
+        elif pattern == '闲叙燕麦':
+            layout = adapt_oat_panel(layout)
         elif pattern in ('闲叙青釉', '闲叙邂逅'):
             layout = adapt_texture_inset(layout,dark_panel_fallback=pattern=='闲叙青釉')
         elif pattern == '青禾四锦' or source_pattern == '青禾四锦':

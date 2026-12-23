@@ -23,7 +23,11 @@ def outlined_source(beads=False):
     return image
 
 
-@pytest.mark.parametrize('pattern,beads',[('闲叙浅川',False),('闲叙・浅川',False),('闲叙.浅川',False),('闲叙素年',True),('闲叙·素年',True),('闲叙.素年',True)])
+@pytest.mark.parametrize('pattern,beads', [
+    ('闲叙浅川', False), ('闲叙・浅川', False), ('闲叙.浅川', False),
+    ('闲叙素年', True), ('闲叙·素年', True), ('闲叙.素年', True),
+    ('闲序浅川', False), ('闲序.浅川', False), ('闲序素年', True), ('闲序·素年', True),
+])
 @pytest.mark.parametrize('factor',[1,5])
 def test_outlined_panel_and_complete_trim_follow_the_arc(tmp_path,pattern,beads,factor):
     path=tmp_path/f'{pattern};80x140cm.png'
@@ -37,7 +41,7 @@ def test_outlined_panel_and_complete_trim_follow_the_arc(tmp_path,pattern,beads,
         coverage=np.mean(np.max(frame.stroke,axis=2)<80,axis=1)
         assert np.any((coverage>.05)&(coverage<.9)),'素年细框外侧的圆点末端必须保留'
         assert frame.inset_px<=57*factor,'缩略识别不能把原图圆点的外侧末端裁掉'
-    for w,h,straight in ((130,75,95),(180,80,100)):
+    for w,h,straight in ((136,82,108.5),(130,75,95),(180,80,100)):
         design=DesignSpec(diameter_cm=w,height_cm=h,straight_cm=straight,shape_mode='arc',border=BorderSpec(0,0,0))
         pixels=np.asarray(render_source(design,material,max_side=1000))
         dark=np.max(pixels[...,:3],axis=2)<80
@@ -47,6 +51,29 @@ def test_outlined_panel_and_complete_trim_follow_the_arc(tmp_path,pattern,beads,
         row=dark[pixels.shape[0]//2]
         transitions=np.flatnonzero(np.diff(row.astype(int)))
         assert len(transitions)>=6,'左右两侧必须同时保留外黑边和中央细线'
+
+
+def test_qianchuan_grey_fringe_keeps_curved_inner_line_in_circular_preview(tmp_path):
+    image = outlined_source().resize((1800, 1080), Image.Resampling.NEAREST)
+    pixels = np.array(image)
+    # The 80x130 preview has a grey fringe across the top of a solid black line.
+    pixels[180, 170:1620] = 155
+    pixels[180, 700:870] = 115
+    path = tmp_path / '双面格-定制-定制尺寸-闲叙浅川;80x130cm.png'
+    Image.fromarray(pixels).save(path)
+    material = prepare(MaterialSpec(str(path)), preview=True)
+    assert material.source_layout.contoured_frame is not None
+    design = DesignSpec(diameter_cm=121, height_cm=81, shape_mode='circular',
+                        border=BorderSpec(0, 0, 0))
+    result = np.asarray(render_source(design, material, max_side=1200))
+    dark = np.max(result[:, :600, :3], axis=2) < 80
+    middle = len(dark) // 2
+    inner_x = []
+    for y in (middle - 150, middle, middle + 150):
+        ends = np.flatnonzero(dark[y, :-1] & ~dark[y, 1:])
+        assert len(ends) == 2, '外黑边和内细线必须同时存在'
+        inner_x.append(ends[-1])
+    assert inner_x[1] + 10 < min(inner_x[0], inner_x[2])
 
 
 @pytest.mark.parametrize('pattern',['闲叙浅川','闲叙素年'])

@@ -42,10 +42,9 @@ def parse_filename(value):
     # Keep the original stem for the customer's output filename.
     pattern = re.sub(r'[·・\s]+', '', pattern)
     # These verified aliases share matching and material preparation routes.
-    if re.fullmatch(r'闲序\.?(?:青釉|邂逅)', pattern):
-        pattern = pattern.replace('闲序', '闲叙', 1).replace('.', '')
-    if re.fullmatch(r'闲叙\.(?:青釉|邂逅|浅川|素年)', pattern):
-        pattern = pattern.replace('.', '')
+    alias = re.fullmatch(r'闲[叙序]\.?(青釉|邂逅|浅川|素年|燕麦)', pattern)
+    if alias:
+        pattern = '闲叙' + alias.group(1)
     if not pattern:
         raise ValueError('文件名中缺少花型名称')
     return ProductName(stem, parts[0] if len(parts) > 1 else '', pattern, max(a, b), min(a, b))

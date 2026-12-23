@@ -140,6 +140,40 @@ def test_encounter_name_without_verified_picture_keeps_original_layout(tmp_path)
     assert prepare(MaterialSpec(str(path)), preview=True).source_layout.contoured_frame is None
 
 
+@pytest.mark.parametrize('pattern,mode', [('闲叙燕麦', 'circular'), ('闲序·燕麦', 'arc')])
+@pytest.mark.parametrize('extra_side', [0, 1])
+def test_oat_weave_curves_inside_pale_margin(tmp_path, pattern, mode, extra_side):
+    from shape_crop.core.geometry import create_shape
+    rng = np.random.default_rng(42)
+    pixels = np.full((400, 600, 3), (243, 235, 221))
+    pixels[38:362, 38:562] = (198, 178, 155)
+    pixels += rng.integers(-12, 13, (400, 600, 1))
+    image = Image.fromarray(pixels.astype(np.uint8))
+    ImageDraw.Draw(image).rectangle((0, 0, 599, 399), outline='black', width=1)
+    if extra_side:
+        ImageDraw.Draw(image).line((598, 0, 598, 399), fill='black')
+    path = tmp_path / f'双面格-标准-80x120-{pattern};80x120.jpg'
+    image.save(path, quality=95)
+    material = prepare(MaterialSpec(str(path)), preview=True)
+    layout = material.source_layout
+    if extra_side:
+        assert layout.width_px - layout.content_box_px[2] > layout.border_depth_px
+    design = DesignSpec(diameter_cm=121, height_cm=81, straight_cm=90,
+                        shape_mode=mode, border=BorderSpec(0, 0, 0))
+    if extra_side:
+        unverified = replace(layout, contoured_frame=None, framed_artwork=None)
+        with pytest.raises(ValueError, match='没有足够的纯色留白'):
+            render_source(design, replace(material, source_layout=unverified), max_side=1210)
+    result = np.asarray(render_source(design, material, max_side=1210))
+    assert np.all(result[405, [0, -1], 1] < 80), '两侧外缘应保留原黑线'
+    inner = create_shape(design).inset(38 * 121 / 600)
+    for side in (result, result[:, ::-1]):
+        for y in (0, 24, -24):
+            row = side[405 + y * 10, :, 1]
+            x = round(605 - 10 * (getattr(inner, 'center', 0) + np.sqrt(inner.radius**2 - y**2)))
+            assert row[x - 15] > 210 and row[x + 15] < 205
+
+
 @pytest.mark.parametrize('pattern',['闲叙青釉','闲序青釉','闲序·青釉'])
 @pytest.mark.parametrize('mode',['arc','circular'])
 def test_celadon_dark_panel_with_nonperiodic_background_follows_arc(tmp_path,pattern,mode):

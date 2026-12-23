@@ -1,7 +1,7 @@
 """Retain complete periodic ornaments and a contour-following textured inset."""
 from dataclasses import dataclass, replace
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 from shape_crop.services.texture_period import extract_period, extract_dark_period
 from shape_crop.services.layout_analysis import analyze_layout
 from shape_crop.services.framed_artwork import FramedArtwork, detect_rectangular_artwork, _textured_rectangle
@@ -16,6 +16,7 @@ class ContouredFrame:
     uniform_texture: bool = False
     repeat_stroke: bool = False
     native_margins: bool = False
+    preserve_rim_width: bool = False
 
 
 def _texture_content_box(layout, artwork):
@@ -124,7 +125,15 @@ def adapt_enamel_inset(layout):
     return adapt_texture_inset(replace(layout, framed_artwork=artwork))
 
 
-def _adapt_dark_texture_panel(layout):
+def adapt_oat_panel(layout):
+    """Separate the two light weaves by relative brightness without adding a stroke."""
+    adapted = _adapt_dark_texture_panel(layout, relative_brightness=True)
+    if adapted is layout:
+        return layout
+    return replace(adapted, contoured_frame=replace(adapted.contoured_frame, preserve_rim_width=True))
+
+
+def _adapt_dark_texture_panel(layout, *, relative_brightness=False):
     """Recognize a filled dark panel over four verified light source margins."""
     probe = Image.fromarray(layout.image)
     probe.thumbnail((1200,1200),Image.Resampling.LANCZOS)
@@ -132,8 +141,17 @@ def _adapt_dark_texture_panel(layout):
     h,w = pixels.shape[:2]
     sx,sy = layout.width_px/w,layout.height_px/h
     left,top,right,bottom = (round(v/r) for v,r in zip(layout.content_box_px,(sx,sy,sx,sy)))
-    dark = np.max(pixels,axis=2)<150
     pad = max(2,round(min(w,h)*.005))
+    if relative_brightness:
+        # Average the weave only for detection. Rendering uses the original pixels.
+        lightness = np.asarray(probe.convert('L').filter(ImageFilter.BoxBlur(1)))
+        centre = np.median(lightness[h//3:2*h//3, w//3:2*w//3])
+        rim = lightness[top+pad:top+3*pad, w//3:2*w//3]
+        if not rim.size or np.median(rim) - centre < 30:
+            return layout
+        dark = lightness < (centre + np.median(rim)) / 2
+    else:
+        dark = np.max(pixels,axis=2)<150
     found=[]
     for (a,b,c,d),count in _components(dark):
         if not (w*.4<c-a<w and h*.3<d-b<h and
@@ -219,7 +237,9 @@ def adapt_outlined_texture_inset(layout, *, probe_side=1200, dark_texture=False)
             region = region[:-1]
         stroke,period = extract_dark_period(region)
         if not period:
-            ink = np.max(region,axis=2)<120
+            # Use the same ink threshold as the connected frame. A resampled
+            # grey fringe can straddle 120 without containing any ornament.
+            ink = np.max(region,axis=2)<100
             if not dark_texture and np.any(np.std(ink,axis=1)>.1):
                 continue
             stroke = np.median(region,axis=1).astype(np.uint8)[:,None,:]

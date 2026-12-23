@@ -157,8 +157,21 @@ def test_celadon_spelling_aliases_share_the_same_catalog_group(tmp_path,source_n
     assert match.source.pattern=='闲叙青釉'
 
 
-@pytest.mark.parametrize('name',['闲序素年','闲序浅川','闲序青釉2','闲序邂逅2'])
-def test_celadon_spelling_alias_does_not_rename_other_patterns(name):
+@pytest.mark.parametrize('name', ['浅川', '素年', '燕麦'])
+@pytest.mark.parametrize('source_prefix,target_prefix', [('闲序', '闲叙'), ('闲叙', '闲序')])
+def test_outlined_aliases_match_and_keep_order_name(tmp_path, name, source_prefix, target_prefix):
+    source = tmp_path / f'双面格-标准-80x140-{source_prefix}・{name};80x140.jpg'
+    source.touch()
+    stem = f'双面格-定制-裁剪有图-{target_prefix}.{name};82x136cm'
+    target = parse_filename(stem)
+    match = match_material(target, tmp_path)
+    assert match.path == str(source)
+    assert match.source.pattern == target.pattern == f'闲叙{name}'
+    assert target.stem == stem
+
+
+@pytest.mark.parametrize('name',['闲序素年2','闲序浅川2','闲序青釉2','闲序邂逅2'])
+def test_xianxu_spelling_alias_does_not_rename_other_patterns(name):
     assert parse_filename(f'{name};85x133cm').pattern==name
 
 

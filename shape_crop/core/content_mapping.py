@@ -21,6 +21,10 @@ class ContentMapping:
     def required_border(layout, diameter_cm, height_cm):
         """Minimum symmetric frame that covers all four original rectangular edges."""
         scale = ContentMapping.source_scale(layout, diameter_cm, height_cm)
+        if layout.contoured_frame is not None and layout.contoured_frame.preserve_rim_width:
+            # The panel and its margins are sampled separately from the rim.
+            # Unequal rectangular crop offsets do not need extra perimeter ink.
+            return layout.border_depth_px * scale
         if layout.layered_strip is not None:
             # A verified complete strip replaces all four rectangular edges.
             # Its radial thickness comes from the measured source band; wider
@@ -36,6 +40,8 @@ class ContentMapping:
     def create(cls, layout, diameter_cm, height_cm, border_cm, shape=None):
         scale = cls.source_scale(layout, diameter_cm, height_cm)
         left, top, right, bottom = layout.content_box_px
+        if layout.contoured_frame is not None and layout.contoured_frame.preserve_rim_width:
+            return cls(scale, (layout.width_px - 1) / 2, (layout.height_px - 1) / 2, left, top)
         if layout.texture_fill or layout.layered_strip is not None:
             scale = max((diameter_cm - 2 * border_cm) / (right - left),
                         (height_cm - 2 * border_cm) / (bottom - top))
