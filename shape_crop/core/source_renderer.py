@@ -73,6 +73,12 @@ def render_source(design, material, inner_material=None, max_side=None, progress
         ring = shape.inset(min(glyph_depth, shape.half_height - 1e-6))
     strip_width = layout.strip.shape[1]
     origin = (strip_width - ring.chord / scale) / 2
+    if layout.checker_origin_px is not None:
+        # Centre a checker square on each miter. Match whole repeats on
+        # each segment so both halves meet in the same colour.
+        origin = layout.checker_origin_px
+        straight_count = round(ring.chord / (scale * strip_width))
+        arc_count = max(1, round(ring.radius * 2 * ring.angle / (scale * strip_width)))
     filled_dots = (bool(layout.strip_period_px) and not layout.strip_is_sentence and
                    layout.corner_gaps is None and layout.layered_strip is None and
                    is_filled_dot_strip(layout.strip))
@@ -122,7 +128,15 @@ def render_source(design, material, inner_material=None, max_side=None, progress
             border_depth = depth[rows, columns]
             # Continuous clockwise coordinates rotate the lower text by 180 degrees.
             # A reflected y coordinate would mirror every glyph on the lower half.
-            if round_ring is not None or layout.corner_gaps is not None:
+            if layout.checker_origin_px is not None:
+                bx, by = np.abs(x[0, columns]), np.abs(y[rows, 0])
+                center = getattr(shape, 'center', 0.)
+                theta = np.arctan2(by, bx - center)
+                straight = (bx <= center) | (shape.half_height - by <= shape.radius - np.hypot(bx-center, by))
+                phase = np.where(straight, (.5 - bx / max(ring.chord, 1e-8)) * straight_count,
+                                 (.5 - theta / (2 * ring.angle)) * arc_count)
+                valid_joint = np.ones(phase.shape, dtype=bool)
+            elif round_ring is not None or layout.corner_gaps is not None:
                 s = inset_boundary_fraction(shape, x[0, columns], y[rows, 0],
                                             np.clip(border_depth, 0, border_cm), ring) * ring.perimeter
                 valid_joint = np.ones(s.shape, dtype=bool)
@@ -140,7 +154,9 @@ def render_source(design, material, inner_material=None, max_side=None, progress
                              band_start + (border_depth - band_start) * (band_end - band_start) / (band_end - band_start + extra_cm),
                              border_depth - extra_cm))
             sample_depth = np.maximum(0, source_depth_cm / scale - .5)
-            if layout.strip_is_sentence:
+            if layout.checker_origin_px is not None:
+                stripe = sample(layout.strip, origin + phase * strip_width, sample_depth, wrap_x=True)
+            elif layout.strip_is_sentence:
                 side_length = (ring.perimeter - 2 * ring.chord) / 2
                 stripe = sample_sentence_strip(layout.strip, s, sample_depth,
                     (ring.chord, side_length, ring.chord, side_length), scale,

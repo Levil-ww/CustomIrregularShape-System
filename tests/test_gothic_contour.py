@@ -61,6 +61,24 @@ def test_missing_periodic_picture_does_not_activate_contour():
     assert adapt_contoured_frame(original) is original
 
 
+def test_gothic_recovers_closed_frame_when_plaid_detection_misses_picture():
+    from dataclasses import replace
+    image = source()
+    # Keep the flowers inside the double line and vary the ink up to its edge.
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((88, 82, 711, 397), fill='black')
+    draw.rectangle((90, 84, 709, 395), outline=(150, 100, 65), width=2)
+    for y in range(86, 394, 14):
+        for x in range(92, 708, 14):
+            draw.ellipse((x, y, x+10, y+10), fill=(230, 215, 185))
+    original = replace(analyze_layout(image), framed_artwork=None)
+    layout = adapt_contoured_frame(original)
+    assert layout.contoured_frame is not None
+    assert layout.framed_artwork is not None
+    assert layout.strip_period_px > 0
+    assert layout.contoured_frame.stroke.min() < 40
+
+
 def test_central_flower_is_not_stretched_or_shrunk_as_a_picture():
     im=source()
     draw=ImageDraw.Draw(im)

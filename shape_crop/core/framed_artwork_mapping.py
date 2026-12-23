@@ -53,9 +53,18 @@ def sample_contoured_frame(layout, shape, native_scale, border_cm, x, y, pixel_c
     a,b,c,d=frame.box
     scale=max((inner.diameter-2*thickness)/(c-a),(inner.height-2*thickness)/(d-b))
     picture=layout.image[b:d,a:c]
-    flowers=(sample(picture,x/scale+(c-a-1)/2,y/scale+(d-b-1)/2)
-             if thickness or frame.uniform_texture else
-             sample_curved_inset(picture,inner,x,y))
+    if frame.bottom_aligned:
+        # Fit the caption without cropping it on wide tables. Extend only the
+        # clean solid fill, excluding JPEG fringe at the rectangular boundary.
+        scale = min(inner.diameter/(c-a), inner.height/(d-b))
+        pad = max(1, round((d-b)*.005))
+        u = np.clip(x/scale+(c-a-1)/2, pad, c-a-1-pad)
+        v = np.clip((y-inner.half_height)/scale+d-b-.5, pad, d-b-1-pad)
+        flowers = sample(picture, u, v)
+    elif thickness or frame.uniform_texture:
+        flowers = sample(picture,x/scale+(c-a-1)/2,y/scale+(d-b-1)/2)
+    else:
+        flowers = sample_curved_inset(picture,inner,x,y)
     blend(result,flowers,np.clip((depth-thickness)/pixel_cm+.5,0,1))
     if thickness:
         stroke=(sample_perimeter_strip(frame.stroke,inner.boundary_coordinate(x,y),

@@ -32,6 +32,7 @@ class SourceLayout:
     corner_composition: object = None
     layered_strip: object = None
     contoured_frame: object = None
+    checker_origin_px: float | None = None
 
     @property
     def category(self):
@@ -358,14 +359,14 @@ def _nested_pale_frame(pixels, bounds):
     return runs[2][-1][1], runs[0][-1][1], width-runs[3][-1][1], height-runs[1][-1][1]
 
 
-def _closed_thin_frame(pixels):
+def _closed_thin_frame(pixels, *, search_fraction=.12, outer_edge=False):
     """Prove a near-edge rectangular stroke before correcting scan overshoot."""
     height, width = pixels.shape[:2]
     dark = np.max(pixels, axis=2) < 80
 
     def inner_stroke(mask):
         h, w = mask.shape
-        limit = max(3, round(h * .12))
+        limit = max(3, round(h * search_fraction))
         rows = np.mean(mask[:limit, round(w * .30):round(w * .70)], axis=1) > .98
         changes = np.diff(np.r_[False, rows, False].astype(np.int8))
         starts, ends = np.flatnonzero(changes == 1), np.flatnonzero(changes == -1)
@@ -374,6 +375,10 @@ def _closed_thin_frame(pixels):
         runs = [(int(a), int(b)) for a, b in zip(starts, ends)
                 if 0 < a < b < limit and
                 b - a <= max(3, round(min(height, width) * .015))]
+        # When locating the outside of a picture frame, black spaces between
+        # flowers beyond the first line need not match on opposite sides.
+        if outer_edge and runs:
+            return runs[:1]
         return runs if runs else None
 
     strokes = (inner_stroke(dark), inner_stroke(dark[::-1]),
@@ -405,6 +410,8 @@ def _closed_thin_frame(pixels):
             if not any(a==0 and b==0 and c==patch.shape[1] and d==patch.shape[0]
                        for (a,b,c,d),_ in _components(patch)):
                 return None
+    if outer_edge:
+        return l0, t0, width - r0, height - b0
     return l1, t1, width - r1, height - b1
 
 

@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from PIL import Image, ImageFilter
 from shape_crop.services.texture_period import extract_period, extract_dark_period
-from shape_crop.services.layout_analysis import analyze_layout
+from shape_crop.services.layout_analysis import SourceLayout, analyze_layout, _closed_thin_frame
 from shape_crop.services.framed_artwork import FramedArtwork, detect_rectangular_artwork, _textured_rectangle
 from shape_crop.services.floating_artwork import _components
 
@@ -17,6 +17,56 @@ class ContouredFrame:
     repeat_stroke: bool = False
     native_margins: bool = False
     preserve_rim_width: bool = False
+    bottom_aligned: bool = False
+
+
+def detect_louis_panel(image):
+    """Measure the flat coffee panel and black rim independently of the flowers."""
+    if image.height > image.width:
+        image = image.transpose(Image.Transpose.ROTATE_90)
+    pixels = np.asarray(image)
+    h, w = pixels.shape[:2]
+    colour = np.median(pixels[h//2, w//3:2*w//3], axis=0)
+    if not (70 < colour[2] < colour[1] < colour[0] < 210):
+        return None
+
+    def bounds(rows):
+        # Sparse columns keep the scan bounded even for print-resolution files.
+        length, span = rows.shape[:2]
+        samples = rows[:, span//5:4*span//5:max(1, span//180)]
+        dark = np.mean(np.max(samples, axis=2) < 80, axis=1)
+        light = np.flatnonzero(dark < .9)
+        middle = rows[:, span//3:2*span//3:max(1, span//180)]
+        matches = np.mean(np.max(np.abs(middle - colour), axis=2) < 14, axis=1)
+        # A single antialiased row on the outer rim can match the panel colour.
+        filled = matches > .65
+        panel = np.flatnonzero(filled[:-2] & filled[1:-1] & filled[2:])
+        if not light.size or not panel.size:
+            return None
+        start, end = int(panel[0]), int(panel[-1]) + 3
+        outer, limit = int(light[0]), int(light[-1]) + 1
+        if not (0 < outer < start < length//2 < end < limit < length):
+            return None
+        if min(start-outer, limit-end) < h*.02 or matches[start:end].mean() < .9:
+            return None
+        return outer, start, end, limit
+
+    horizontal = bounds(pixels.transpose(1, 0, 2))
+    vertical = bounds(pixels)
+    if not horizontal or not vertical:
+        return None
+    left, a, c, right = horizontal
+    top, b, d, bottom = vertical
+    frame = (left, top, right, bottom)
+    box = (a, b, c, d)
+    artwork = FramedArtwork(box, frame, pixels[:1, :1], (0, 0), native_background=True)
+    panel = ContouredFrame(box, np.empty((0, 1, 3), dtype=np.uint8), (b+h-d)/2,
+                           uniform_texture=True, native_margins=True,
+                           preserve_rim_width=True, bottom_aligned=True)
+    strip = np.median(pixels[:top, w//3:2*w//3], axis=1).astype(np.uint8)[:, None, :]
+    return SourceLayout(pixels, strip, top, w, h, '咖色内框随轮廓，保留四侧花卉和底部文字',
+                        pixels[top:bottom, left:right], frame,
+                        framed_artwork=artwork, contoured_frame=panel)
 
 
 def _texture_content_box(layout, artwork):
@@ -253,8 +303,15 @@ def adapt_outlined_texture_inset(layout, *, probe_side=1200, dark_texture=False)
 
 def adapt_contoured_frame(layout):
     artwork = layout.framed_artwork
-    if artwork is None or artwork.native_background:
-        return layout
+    native_margins = artwork is None or artwork.native_background
+    if native_margins:
+        # The plaid may not expose a complete repeat. Require a closed ink
+        # frame before mapping its four original margins around the roses.
+        bounds = _closed_thin_frame(layout.image, search_fraction=.35, outer_edge=True)
+        if not bounds:
+            return layout
+        artwork = FramedArtwork(bounds, layout.content_box_px, layout.image[:1, :1],
+                                (0, 0), native_background=True)
     probe = Image.fromarray(layout.image)
     probe.thumbnail((1200,1200),Image.Resampling.LANCZOS)
     pixels = np.asarray(probe)
@@ -302,6 +359,12 @@ def adapt_contoured_frame(layout):
         return layout
     top,left,bottom,right=[round(v*r) for v,r in zip(depths,(sy,sx,sy,sx))]
     bounds=(left,top,layout.width_px-right,layout.height_px-bottom)
+    if native_margins:
+        plaid = _textured_rectangle(Image.fromarray(native), pixels, (a,b,c,d),
+                                    bounds, sx, sy, split_texture=True)
+        if plaid is not None:
+            artwork = plaid
+            native_margins = False
     full_strip=native[:top,left+1:layout.width_px-right-1]
     strip,period=extract_period(full_strip)
     if not period:
@@ -311,5 +374,7 @@ def adapt_contoured_frame(layout):
     inset=(stroke_start+layout.height_px-(round(artwork.box[3])-round(start*sy)))/2
     return replace(layout,strip=strip,border_depth_px=top,content_box_px=bounds,
         content=native[top:bounds[3],left:bounds[2]],strip_period_px=period,
-        contoured_frame=ContouredFrame(box,stroke,inset),
+        framed_artwork=artwork,
+        contoured_frame=ContouredFrame(box,stroke,inset,native_margins=native_margins,
+                                      preserve_rim_width=native_margins),
         report='完整菱形装饰沿轮廓排列；内侧双线框随侧弧适配，玫瑰花纹等比满铺')

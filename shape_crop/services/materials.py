@@ -7,12 +7,13 @@ import re
 import numpy as np
 from PIL import Image, ImageOps
 from shape_crop.models.design import MaterialSpec
-from shape_crop.services.layout_analysis import analyze_layout, _straight_outline_rows, _closed_thin_frame
+from shape_crop.services.layout_analysis import SourceLayout, analyze_layout, _straight_outline_rows, _closed_thin_frame
 from shape_crop.services.texture_period import extract_period
 from shape_crop.services.inset_panel import _partial_fade_edges
 from shape_crop.services.filename_parser import parse_filename
-from shape_crop.services.contoured_frame import (adapt_contoured_frame, adapt_texture_inset, adapt_enamel_inset,
-                                                adapt_outlined_texture_inset, adapt_oat_panel)
+from shape_crop.services.framed_artwork import FramedArtwork
+from shape_crop.services.contoured_frame import (ContouredFrame, adapt_contoured_frame, adapt_texture_inset, adapt_enamel_inset,
+                                                adapt_outlined_texture_inset, adapt_oat_panel, detect_louis_panel)
 
 
 @dataclass(frozen=True)
@@ -147,7 +148,11 @@ def _prepare(material, preview):
         # to the actual pattern name rather than that first dimension pair.
         source_pattern = re.split(r'[;；]', Path(material.path).stem)[0].rsplit('-', 1)[-1]
         hint = composition_hints.get(source_pattern, composition_hints.get(pattern))
-        if hint:
+        if pattern == '路易花坊':
+            layout = detect_louis_panel(image) or analyze_layout(image)
+        elif pattern in ('绽蔓', '罗马假日'):
+            layout = _detect_checker_border(image, pattern) or analyze_layout(image)
+        elif hint:
             layout = analyze_layout(image, composition_hint=hint)
         else:
             layout = analyze_layout(image, texture_fill=True) if texture_fill else analyze_layout(image)
@@ -157,6 +162,8 @@ def _prepare(material, preview):
             layout = _align_translucent_layout(layout, reference)
         if pattern == '哥特玫瑰':
             layout = adapt_contoured_frame(layout)
+        elif pattern == '卢浮梦境':
+            layout = _align_louvre_frame(layout)
         elif pattern == '花幔':
             layout = _align_huaman_frame(layout)
         elif pattern == '岁月珐琅':
@@ -176,6 +183,87 @@ def _prepare(material, preview):
         content.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
         strip.thumbnail((1800, 500), Image.Resampling.LANCZOS)
     return PreparedMaterial(np.asarray(content), np.asarray(strip), material)
+
+
+def _align_louvre_frame(layout):
+    """Keep the full checker repeat between the outer rim and inner black line."""
+    bounds = _closed_thin_frame(layout.image, search_fraction=.3)
+    if not bounds:
+        return layout
+    return _checker_layout(layout.image, bounds) or layout
+
+
+def _detect_checker_border(image, pattern):
+    """Find both checker rows without relying on a separate inner outline."""
+    if image.height > image.width:
+        image = image.transpose(Image.Transpose.ROTATE_90)
+    pixels = np.asarray(image)
+    h, w = pixels.shape[:2]
+    sides = (pixels, pixels[::-1], pixels.transpose(1, 0, 2), pixels[:, ::-1].transpose(1, 0, 2))
+    ends = []
+    for side in sides:
+        span = side.shape[1]
+        band = side[:round(h*.32), span//5:4*span//5]
+        ink = np.mean(band.max(axis=2) < 100, axis=1)
+        rows = np.flatnonzero(np.abs(ink - .5) < .08)
+        # Ignore isolated antialias rows and later flowers with similar coverage.
+        # At print resolution the antialiased seam spans several source rows.
+        gap = max(2, round(h*.002))
+        groups = np.split(rows, np.flatnonzero(np.diff(rows) > gap) + 1)
+        run = next((g for g in groups if len(g) >= max(4, h*.01)), None)
+        if run is None:
+            return None
+        first, second = band[run[len(run)//4]], band[run[3*len(run)//4]]
+        if np.mean((first.max(axis=1) < 100) != (second.max(axis=1) < 100)) < .85:
+            return None
+        ends.append(int(run[-1]) + 1)
+    pad = max(1, round(h*.001))
+    depth = max(ends) + pad
+    bounds = (depth, depth, w-depth, h-depth)
+    layout = _checker_layout(pixels, bounds, repeat_end=ends[0])
+    if layout is None or pattern == '罗马假日':
+        return layout
+
+    # The floral panel is separated from the checks by a plain cream margin.
+    colour = np.median(pixels[depth, w//3:2*w//3], axis=0)
+    offsets = []
+    for side in sides:
+        span = side.shape[1]
+        band = side[depth:round(h*.45), span//3:2*span//3:max(1, span//300)]
+        changed = np.max(np.abs(band - colour), axis=2) > 22
+        rows = np.flatnonzero(changed.mean(axis=1) > .95)
+        if not rows.size or rows[0] < pad:
+            return None
+        offsets.append(depth + int(rows[0]))
+    top, bottom, left, right = offsets
+    box = (left, top, w-right, h-bottom)
+    artwork = FramedArtwork(box, bounds, colour.astype(np.uint8).reshape(1, 1, 3), (0, 0))
+    frame = ContouredFrame(box, np.empty((0, 1, 3), dtype=np.uint8), (top+bottom)/2,
+                           uniform_texture=True)
+    return replace(layout, framed_artwork=artwork, contoured_frame=frame,
+                   report=layout.report + '；中央花纹随轮廓，保留浅色间距')
+
+
+def _checker_layout(pixels, bounds, repeat_end=None):
+    left, top, right, bottom = bounds
+    region = pixels[:top, left+1:right-1]
+    strip, period = extract_period(region[:repeat_end])
+    if not period:
+        return None
+    # Verify two alternating half-black rows before enabling checker joints.
+    ink = strip.max(axis=2) < 100
+    rows = np.flatnonzero(np.abs(ink.mean(axis=1) - .5) < .08)
+    if not rows.size or np.mean(ink[rows[0]] != ink[rows[-1]]) < .85:
+        return None
+    row = strip[rows[len(rows)//4]].mean(axis=1)
+    origin = float(np.argmax(np.roll(row, 1) - row)) - .5 + period / 4
+    if repeat_end is not None:
+        start = (region.shape[1] - period) // 2
+        strip = region[:, start:start+period].copy()
+    return SourceLayout(pixels, strip, top, pixels.shape[1], pixels.shape[0],
+                        f'棋盘格沿轮廓连续排列；装饰周期 {period}px',
+                        pixels[top:bottom, left:right], bounds,
+                        strip_period_px=period, checker_origin_px=origin)
 
 
 def _align_huaman_frame(layout):
